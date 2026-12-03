@@ -120,7 +120,7 @@ In the repo go to **Settings → Secrets and variables → Actions → New repos
 | `YOUTUBE_CLIENT_SECRET` | ✅ |
 | `YOUTUBE_REFRESH_TOKEN` | ✅ |
 
-Optional **Variables** (on the *Variables* tab): `LLM_PROVIDER`, `LLM_FALLBACK_ORDER`, `ANTHROPIC_MODEL`, `TTS_VOICE`, `YOUTUBE_PRIVACY` (`public`/`unlisted`/`private`), `YOUTUBE_MADE_FOR_KIDS`, `IG_GRAPH_HOST`.
+Optional **Variables** (on the *Variables* tab): `STORY_LANGUAGE` (`english` or `hindi`), `LLM_PROVIDER`, `LLM_FALLBACK_ORDER`, `ANTHROPIC_MODEL`, `TTS_VOICE`, `YOUTUBE_PRIVACY` (`public`/`unlisted`/`private`), `YOUTUBE_MADE_FOR_KIDS`, `IG_GRAPH_HOST`.
 
 Also check **Settings → Actions → General → Workflow permissions** is set to **Read and write** so the bot can commit `stories.csv`.
 
