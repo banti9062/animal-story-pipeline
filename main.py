@@ -233,16 +233,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.youtube_only:
         args.all_parts = True  # every remaining part is rendered in this one run
 
-    # Scheduled daily runs need Instagram; until it is configured, skip politely
-    # instead of rendering a part that cannot be posted.
+    # Until Instagram is configured, a normal run publishes one full story
+    # straight to YouTube (all parts rendered in this run, no Reels).
     if not dry_run and not args.youtube_only and not (
         os.getenv("IG_USER_ID") and os.getenv("IG_ACCESS_TOKEN")
     ):
-        log.warning("Instagram secrets not set - skipping the daily Reel run. "
-                    "Use --youtube-only (or the 'youtube_only' workflow option) to publish to YouTube only.")
-        write_summary(["### Skipped: Instagram secrets (IG_USER_ID / IG_ACCESS_TOKEN) are not set yet",
-                       "Run the workflow manually with **youtube_only** ticked to publish a full story to YouTube."])
-        return 0
+        log.warning("Instagram secrets not set - running in YouTube-only mode.")
+        args.youtube_only = True
+        args.all_parts = True
 
     require_binary("ffmpeg")
     require_binary("ffprobe")

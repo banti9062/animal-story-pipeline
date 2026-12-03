@@ -2,8 +2,9 @@ name: Daily animal story video
 
 on:
   schedule:
-    # 04:30 UTC = 10:00 AM IST, every day
-    - cron: "30 4 * * *"
+    # 17:10 UTC = 10:40 PM IST every day, so the ~15-20 min render
+    # finishes and the video is on YouTube around 11:00 PM IST
+    - cron: "10 17 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
