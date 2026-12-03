@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from media import HEIGHT, WIDTH, Cue, read_srt
-from utils import PipelineError, env, get_logger, probe_duration, require_binary, run
+from utils import PipelineError, env, env_bool, get_logger, probe_duration, require_binary, run
 
 log = get_logger("video")
 
@@ -243,7 +243,16 @@ def stitch_full_video(clean_parts: list[Path], out: Path, work_dir: Path) -> Pat
     missing = [p for p in clean_parts if not p.exists()]
     if missing:
         raise PipelineError(f"Cannot stitch, missing clean parts: {missing}")
-    concat_videos(clean_parts, out, work_dir)
+    if env_bool("YOUTUBE_SUBSCRIBE_OVERLAY", True):
+        joined = work_dir / f"{out.stem}_joined.mp4"
+        concat_videos(clean_parts, joined, work_dir)
+        final = add_subscribe_overlay(joined, out, work_dir)
+        if final != out:  # overlay skipped -> use the plain joined video
+            shutil.move(str(joined), str(out))
+        else:
+            joined.unlink(missing_ok=True)
+    else:
+        concat_videos(clean_parts, out, work_dir)
     dur = probe_duration(out)
     if not 150 <= dur <= 330:
         log.warning("Full video is %.0fs (target is 3-5 minutes)", dur)
@@ -253,3 +262,103 @@ def stitch_full_video(clean_parts: list[Path], out: Path, work_dir: Path) -> Pat
 
 def cleanup_dir(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# YouTube "SUBSCRIBE + bell" call-to-action overlay
+# ---------------------------------------------------------------------------
+
+def _make_subscribe_assets(work_dir: Path) -> tuple[Path, Path]:
+    """Draw a red SUBSCRIBE pill and a bell icon as transparent PNGs (Pillow)."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    font_path = env("SUBSCRIBE_FONT_FILE", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    try:
+        font = ImageFont.truetype(font_path, 66)
+    except OSError:
+        font = ImageFont.load_default()
+
+    # --- pill -----------------------------------------------------------
+    pw, ph = 560, 132
+    pill = Image.new("RGBA", (pw + 16, ph + 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(pill)
+    d.rounded_rectangle((8, 14, pw + 8, ph + 14), radius=26, fill=(0, 0, 0, 110))  # shadow
+    d.rounded_rectangle((4, 4, pw + 4, ph + 4), radius=26, fill=(230, 33, 23, 255))
+    text = "SUBSCRIBE"
+    box = d.textbbox((0, 0), text, font=font)
+    tx = 4 + (pw - (box[2] - box[0])) / 2 - box[0]
+    ty = 4 + (ph - (box[3] - box[1])) / 2 - box[1]
+    d.text((tx, ty), text, font=font, fill=(255, 255, 255, 255))
+    pill_path = work_dir / "cta_subscribe.png"
+    pill.save(pill_path)
+
+    # --- bell (white circle, dark bell, with a little notification dot) ---
+    s = 132
+    bell = Image.new("RGBA", (s + 16, s + 16), (0, 0, 0, 0))
+    b = ImageDraw.Draw(bell)
+    b.ellipse((8, 14, s + 8, s + 14), fill=(0, 0, 0, 110))  # shadow
+    b.ellipse((4, 4, s + 4, s + 4), fill=(255, 255, 255, 255))
+    c = (40, 40, 40, 255)
+    cx = 4 + s / 2
+    b.ellipse((cx - 30, 30, cx + 30, 90), fill=c)              # dome
+    b.polygon([(cx - 30, 60), (cx + 30, 60), (cx + 40, 96), (cx - 40, 96)], fill=c)  # body
+    b.rounded_rectangle((cx - 46, 92, cx + 46, 104), radius=6, fill=c)  # rim
+    b.ellipse((cx - 10, 100, cx + 10, 118), fill=c)            # clapper
+    b.ellipse((cx - 6, 22, cx + 6, 34), fill=c)                # top knob
+    b.ellipse((cx + 22, 18, cx + 46, 42), fill=(230, 33, 23, 255))  # red dot
+    bell_path = work_dir / "cta_bell.png"
+    bell.save(bell_path)
+    return pill_path, bell_path
+
+
+def add_subscribe_overlay(src: Path, out: Path, work_dir: Path) -> Path:
+    """Pop in a SUBSCRIBE button with a ringing bell near the start and the end
+    of the video. Falls back to the plain video if anything goes wrong."""
+    try:
+        pill, bell = _make_subscribe_assets(work_dir)
+    except Exception as exc:  # Pillow missing etc. - never fail the upload for this
+        log.warning("Subscribe overlay skipped (%s)", exc)
+        return src
+
+    dur = probe_duration(src)
+    first = (4.0, min(10.0, dur * 0.3))          # early reminder
+    last = (max(dur - 9.0, first[1] + 2), dur - 0.8)  # end reminder
+    y = int(env("SUBSCRIBE_Y", "250"))
+    pill_x = (WIDTH - (576 + 18 + 148)) // 2
+    bell_x = pill_x + 576 + 18
+
+    def fades(label_in: str, a: float, b: float, label_out: str) -> str:
+        return (f"[{label_in}]fade=t=in:st={a:.2f}:d=0.35:alpha=1,"
+                f"fade=t=out:st={b - 0.35:.2f}:d=0.35:alpha=1[{label_out}]")
+
+    # bell "rings" (wiggles) for 0.8 s every 2 s
+    ring = "if(lt(mod(t\\,2)\\,0.8)\\,0.32*sin(2*PI*6*t)\\,0)"
+    fc = ";".join([
+        "[1:v]format=rgba,split[p1][p2]",
+        f"[2:v]format=rgba,rotate=a='{ring}':c=none:ow=iw:oh=ih,split[b1][b2]",
+        fades("p1", *first, "pa"), fades("p2", *last, "pb"),
+        fades("b1", *first, "ba"), fades("b2", *last, "bb"),
+        f"[0:v][pa]overlay={pill_x}:{y}:enable='between(t,{first[0]:.2f},{first[1]:.2f})'[v1]",
+        f"[v1][ba]overlay={bell_x}:{y - 8}:enable='between(t,{first[0]:.2f},{first[1]:.2f})'[v2]",
+        f"[v2][pb]overlay={pill_x}:{y}:enable='between(t,{last[0]:.2f},{last[1]:.2f})'[v3]",
+        f"[v3][bb]overlay={bell_x}:{y - 8}:enable='between(t,{last[0]:.2f},{last[1]:.2f})',format=yuv420p[v]",
+    ])
+    try:
+        run([
+            require_binary("ffmpeg"), "-y", "-loglevel", "error",
+            "-i", str(src),
+            "-loop", "1", "-framerate", str(FPS), "-i", str(pill),
+            "-loop", "1", "-framerate", str(FPS), "-i", str(bell),
+            "-filter_complex", fc,
+            "-map", "[v]", "-map", "0:a",
+            "-t", f"{dur:.3f}",
+            *_x264_args(), "-c:a", "copy",
+            "-movflags", "+faststart",
+            str(out),
+        ])
+    except PipelineError as exc:
+        log.warning("Subscribe overlay failed, uploading without it: %s", exc)
+        return src
+    log.info("Subscribe + bell overlay added (%.0f-%.0fs and %.0f-%.0fs)", *first, *last)
+    return out
