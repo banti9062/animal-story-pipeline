@@ -100,24 +100,80 @@ def _call_anthropic(system: str, user: str) -> str:
     return "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
 
 
+GROQ_PREFERRED = [
+    "openai/gpt-oss-120b",
+    "llama-3.3-70b-versatile",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "moonshotai/kimi-k2-instruct",
+    "qwen/qwen3-32b",
+    "openai/gpt-oss-20b",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "llama-3.1-8b-instant",
+]
+_groq_model_cache: str | None = None
+
+
+def _groq_models(key: str) -> list[str]:
+    resp = requests.get(
+        "https://api.groq.com/openai/v1/models",
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=30,
+    )
+    if resp.status_code >= 400:
+        raise PipelineError(f"Groq models list error {resp.status_code}: {resp.text[:300]}")
+    return [m["id"] for m in resp.json().get("data", []) if m.get("active", True)]
+
+
+def _pick_groq_model(key: str) -> str:
+    """Use GROQ_MODEL if set, otherwise the best model this key can actually use."""
+    global _groq_model_cache
+    if _groq_model_cache:
+        return _groq_model_cache
+    wanted = env("GROQ_MODEL")
+    available = _groq_models(key)
+    log.info("Groq models available to this key: %s", ", ".join(sorted(available)))
+    if wanted and wanted in available:
+        _groq_model_cache = wanted
+    else:
+        if wanted:
+            log.warning("GROQ_MODEL '%s' is not available to this key - choosing automatically", wanted)
+        skip = ("whisper", "guard", "tts", "playai", "orpheus", "prompt-guard", "compound")
+        chat = [m for m in available if not any(x in m.lower() for x in skip)]
+        choice = next((m for m in GROQ_PREFERRED if m in chat), chat[0] if chat else None)
+        if not choice:
+            raise PipelineError("No usable Groq chat model found for this API key")
+        _groq_model_cache = choice
+    log.info("Using Groq model: %s", _groq_model_cache)
+    return _groq_model_cache
+
+
 def _call_groq(system: str, user: str) -> str:
     key = env("GROQ_API_KEY", required=True)
-    model = env("GROQ_MODEL", "llama-3.3-70b-versatile")
+    model = _pick_groq_model(key)
+    payload = {
+        "model": model,
+        "temperature": 0.9,
+        "max_completion_tokens": 8000,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
     resp = requests.post(
         "https://api.groq.com/openai/v1/chat/completions",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={
-            "model": model,
-            "temperature": 0.9,
-            "max_tokens": 8000,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        },
+        json=payload,
         timeout=HTTP_TIMEOUT,
     )
+    if resp.status_code == 400 and "response_format" in resp.text:
+        payload.pop("response_format")  # some models don't support JSON mode
+        resp = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=HTTP_TIMEOUT,
+        )
     if resp.status_code >= 400:
         raise PipelineError(f"Groq API error {resp.status_code}: {resp.text[:500]}")
     return resp.json()["choices"][0]["message"]["content"]
