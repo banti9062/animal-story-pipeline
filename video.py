@@ -12,6 +12,9 @@ log = get_logger("video")
 
 FPS = 30
 TAIL_SECONDS = 0.35  # tiny breath after each segment so cuts never feel abrupt
+TRANSITION_FRAMES = 18  # 0.6 s soft transition between scenes
+# gentle, story-book style transitions (cycled)
+TRANSITIONS = ["fade", "smoothleft", "dissolve", "circleopen", "smoothright", "fadeblack", "radial", "smoothup"]
 
 
 def _x264_args() -> list[str]:
@@ -45,7 +48,8 @@ def _ass_escape(text: str) -> str:
 
 
 def _ass_header() -> str:
-    font = env("SUBTITLE_FONT", "DejaVu Sans")
+    default_font = "Noto Sans Devanagari" if (env("STORY_LANGUAGE", "english") or "").lower().startswith("hi") else "DejaVu Sans"
+    font = env("SUBTITLE_FONT", default_font)
     size = int(env("SUBTITLE_FONT_SIZE", "82"))
     margin_v = int(env("SUBTITLE_MARGIN_V", "420"))  # keeps text above IG's bottom UI
     return f"""[Script Info]
@@ -159,27 +163,43 @@ def build_segment(
     # cumulative boundaries so rounding errors never accumulate
     bounds = [int(round(total_frames * i / len(images))) for i in range(len(images) + 1)]
 
+    n = len(images)
+    xf = TRANSITION_FRAMES if n > 1 else 0
     clips = []
     for i, img in enumerate(images):
         frames = max(bounds[i + 1] - bounds[i], 2)
+        if i < n - 1:
+            frames += xf  # overlap that the next scene fades over
         clip = work_dir / f"{out.stem}_clip_{i:02d}.mp4"
         render_scene_clip(img, frames, motion_offset + i, clip)
         clips.append(clip)
-    concat_file = _concat_list(clips, work_dir / f"{out.stem}_clips.txt")
 
     ass_path = work_dir / f"{out.stem}.ass"
     cues = read_srt(srt)
     (write_hook_ass if hook_style else write_ass)(cues, ass_path)
 
+    # Soft transitions between scenes (xfade). Each xfade starts exactly where
+    # the previous scene's own time ends, so total length == audio length.
+    inputs: list[str] = []
+    for c in clips:
+        inputs += ["-i", c.name]
+    chain, last = [], "[0:v]"
+    for i in range(1, n):
+        offset = bounds[i] / FPS
+        kind = TRANSITIONS[(motion_offset + i) % len(TRANSITIONS)]
+        label = f"[x{i}]"
+        chain.append(f"{last}[{i}:v]xfade=transition={kind}:duration={xf / FPS:.3f}:offset={offset:.3f}{label}")
+        last = label
+    video_graph = ";".join(chain + [f"{last}ass={ass_path.name},fps={FPS},format=yuv420p[v]"])
+
     # run with cwd=work_dir so the ass filter gets a plain filename (no escaping issues)
     run(
         [
             require_binary("ffmpeg"), "-y", "-loglevel", "error",
-            "-f", "concat", "-safe", "0", "-i", concat_file.name,
+            *inputs,
             "-i", str(audio.resolve()),
             "-filter_complex",
-            f"[0:v]ass={ass_path.name},fps={FPS},format=yuv420p[v];"
-            f"[1:a]aresample=48000,apad[a]",
+            f"{video_graph};[{n}:a]aresample=48000,apad[a]",
             "-map", "[v]", "-map", "[a]",
             "-t", f"{total:.3f}",
             *_x264_args(), *AAC_ARGS,

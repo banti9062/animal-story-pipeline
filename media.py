@@ -64,7 +64,8 @@ def read_srt(path: Path) -> list[Cue]:
 
 
 def _norm(word: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", word.lower())
+    # keep letters of every script (incl. Devanagari vowel signs), drop punctuation
+    return "".join(ch for ch in word.lower() if ch.isalnum() or 0x0900 <= ord(ch) <= 0x097F)
 
 
 def _group_words(words: list[tuple[float, float, str]], source_text: str, total: float) -> list[Cue]:
@@ -90,7 +91,7 @@ def _group_words(words: list[tuple[float, float, str]], source_text: str, total:
     for item in aligned:
         bucket.append(item)
         span = bucket[-1][1] - bucket[0][0]
-        if len(bucket) >= 4 or span >= 2.2 or re.search(r"[.!?,;:]['\"”’]?$", item[2]):
+        if len(bucket) >= 4 or span >= 2.2 or re.search(r"[.!?,;:।]['\"”’]?$", item[2]):
             cues.append(Cue(bucket[0][0], bucket[-1][1], " ".join(b[2] for b in bucket)))
             bucket = []
     if bucket:
@@ -152,7 +153,8 @@ def synthesize(text: str, mp3_path: Path, srt_path: Path, mock: bool = False) ->
         write_srt(_even_cues(text, duration), srt_path)
         return duration
 
-    voice = env("TTS_VOICE", "en-US-GuyNeural")
+    hindi = (env("STORY_LANGUAGE", "english") or "").lower().startswith("hi")
+    voice = env("TTS_VOICE") or ("hi-IN-MadhurNeural" if hindi else "en-US-JennyNeural")
     rate = env("TTS_RATE", "-5%")
     pitch = env("TTS_PITCH", "+0Hz")
     last_exc: Exception | None = None

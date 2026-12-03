@@ -199,6 +199,13 @@ def _youtube_client():
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
 
 
+def _yt_lang() -> str:
+    lang = env("YOUTUBE_LANGUAGE")
+    if lang:
+        return lang
+    return "hi" if (env("STORY_LANGUAGE", "english") or "").lower().startswith("hi") else "en"
+
+
 def youtube_upload(video: Path, title: str, description: str, tags: list[str],
                    thumbnail: Path | None = None) -> str:
     """Resumable upload with containsSyntheticMedia=True. Returns the video URL."""
@@ -212,8 +219,8 @@ def youtube_upload(video: Path, title: str, description: str, tags: list[str],
             "description": description[:5000],
             "tags": tags,
             "categoryId": env("YOUTUBE_CATEGORY_ID", "1"),  # 1 = Film & Animation
-            "defaultLanguage": env("YOUTUBE_LANGUAGE", "en"),
-            "defaultAudioLanguage": env("YOUTUBE_LANGUAGE", "en"),
+            "defaultLanguage": _yt_lang(),
+            "defaultAudioLanguage": _yt_lang(),
         },
         "status": {
             "privacyStatus": env("YOUTUBE_PRIVACY", "public"),

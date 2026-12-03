@@ -62,12 +62,23 @@ Return STRICT JSON (no markdown, no comments) with exactly this shape:
   ]
 }}
 
+Style:
+- {language_rule}
+- Warm, cozy, cute "animal family" storytelling (for example a mother animal and her
+  little one, best friends, grandparents and grandkids): everyday adventures, small
+  problems, kindness, teamwork, a sweet happy ending and a gentle lesson.
+- Short sentences. Easy words a 6-year-old understands. A little fun dialogue.
+- Scenes must be easy to picture: cute 3D animal characters doing clear actions
+  (cooking, playing, riding a bicycle, picking fruit, hugging, laughing).
+
 Hard rules:
 - "parts" must contain exactly {total_parts} items with part_number 1..{total_parts}.
 - Every narration MUST be between {min_words} and {max_words} words (about 60-75 seconds spoken).
 - Every part must have between {min_scenes} and {max_scenes} scenes.
 - Family-friendly, no violence beyond gentle peril, no brand names, no real people.
 - Keep the same character names and looks across all parts.
+- "scenes", "character_sheet" and "youtube_tags" must ALWAYS be written in English
+  (they are image prompts / search tags), whatever the story language is.
 """
 
 
@@ -246,7 +257,22 @@ def _extract_json(text: str) -> dict:
 
 
 def _word_count(text: str) -> int:
-    return len(re.findall(r"\b[\w'’-]+\b", text))
+    # whitespace split works for English and Hindi (Devanagari vowel signs are not \w)
+    return len([w for w in text.split() if any(ch.isalnum() for ch in w)])
+
+
+def story_language() -> str:
+    lang = (env("STORY_LANGUAGE", "english") or "english").strip().lower()
+    return "hindi" if lang.startswith("hi") else "english"
+
+
+def language_rule() -> str:
+    if story_language() == "hindi":
+        return ("Write narration, cliffhanger_outro, instagram_caption, youtube_title and "
+                "youtube_description in simple, everyday spoken HINDI using Devanagari script "
+                "(बोलचाल की आसान हिंदी, जैसे बच्चों की कहानी). Hashtags may be in English.")
+    return ("Write everything in very simple, clear ENGLISH (easy words, short sentences), "
+            "like a bedtime story for young children.")
 
 
 def validate_script(script: dict, total_parts: int) -> list[str]:
@@ -344,6 +370,7 @@ def generate_story_script(story_instruction: str, total_parts: int, attempts: in
         raise PipelineError(f"total_parts must be 3 or 4, got {total_parts}")
 
     user = USER_TEMPLATE.format(
+        language_rule=language_rule(),
         instruction=story_instruction.strip(),
         total_parts=total_parts,
         min_words=NARRATION_MIN_WORDS,
