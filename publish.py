@@ -80,8 +80,8 @@ def r2_delete(key: str) -> None:
 
 
 def r2_delete_prefix(prefix: str) -> None:
-    client = _r2_client()
     try:
+        client = _r2_client()
         resp = client.list_objects_v2(Bucket=_bucket(), Prefix=prefix)
         for obj in resp.get("Contents", []):
             client.delete_object(Bucket=_bucket(), Key=obj["Key"])

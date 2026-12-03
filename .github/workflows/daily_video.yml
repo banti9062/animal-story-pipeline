@@ -10,6 +10,10 @@ on:
         description: "Dry run (generate only, no publishing, no state change)"
         type: boolean
         default: false
+      youtube_only:
+        description: "YouTube only: render the whole story now and upload it to YouTube (no Instagram)"
+        type: boolean
+        default: false
       story_id:
         description: "Optional: force a specific story_id"
         type: string
@@ -70,9 +74,11 @@ jobs:
         env:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_STORY_ID: ${{ inputs.story_id }}
+          INPUT_YOUTUBE_ONLY: ${{ inputs.youtube_only }}
         run: |
           ARGS=()
           if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS+=(--dry-run); fi
+          if [ "$INPUT_YOUTUBE_ONLY" = "true" ]; then ARGS+=(--youtube-only); fi
           if [ -n "$INPUT_STORY_ID" ]; then ARGS+=(--story-id "$INPUT_STORY_ID"); fi
           python main.py "${ARGS[@]}"
 

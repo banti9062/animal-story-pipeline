@@ -221,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="offline test: fake script, placeholder images, test-tone audio (implies --dry-run)")
     ap.add_argument("--all-parts", action="store_true",
                     help="(dry-run only) render every remaining part and the full YouTube stitch")
+    ap.add_argument("--youtube-only", action="store_true",
+                    help="skip Instagram: render ALL parts now, stitch and upload the full story to YouTube")
     ap.add_argument("--story-id", help="process this story_id instead of the next one in the queue")
     ap.add_argument("--csv", default=str(STORIES_CSV), help="path to stories.csv")
     args = ap.parse_args(argv)
@@ -228,6 +230,19 @@ def main(argv: list[str] | None = None) -> int:
     dry_run = args.dry_run or args.mock
     if args.all_parts and not dry_run:
         ap.error("--all-parts is only allowed with --dry-run or --mock")
+    if args.youtube_only:
+        args.all_parts = True  # every remaining part is rendered in this one run
+
+    # Scheduled daily runs need Instagram; until it is configured, skip politely
+    # instead of rendering a part that cannot be posted.
+    if not dry_run and not args.youtube_only and not (
+        os.getenv("IG_USER_ID") and os.getenv("IG_ACCESS_TOKEN")
+    ):
+        log.warning("Instagram secrets not set - skipping the daily Reel run. "
+                    "Use --youtube-only (or the 'youtube_only' workflow option) to publish to YouTube only.")
+        write_summary(["### Skipped: Instagram secrets (IG_USER_ID / IG_ACCESS_TOKEN) are not set yet",
+                       "Run the workflow manually with **youtube_only** ticked to publish a full story to YouTube."])
+        return 0
 
     require_binary("ffmpeg")
     require_binary("ffprobe")
@@ -265,6 +280,10 @@ def main(argv: list[str] | None = None) -> int:
             if dry_run:
                 log.info("[dry-run] Reel ready: %s", reel)
                 summary.append(f"- [dry-run] Part {n}/{total}: `{reel.name}`")
+                continue
+            if args.youtube_only:
+                row["current_part"] = str(n)
+                summary.append(f"- Part {n}/{total} rendered (Instagram skipped)")
                 continue
             publish_part(row, script, n, clean, reel)
             save_stories(csv_path, rows, fields)  # save after EVERY successful post
