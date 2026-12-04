@@ -249,9 +249,17 @@ def main(argv: list[str] | None = None) -> int:
     rows, fields = load_stories(csv_path)
     row = pick_story(rows, args.story_id)
     if row is None:
-        log.info("No Pending / In Progress stories left. Add new ideas to stories.csv.")
-        write_summary(["### Nothing to do - add new stories to `stories.csv`"])
-        return 0
+        # Queue is empty: let the AI invent a fresh, original story idea
+        previous = [r["story_instruction"] for r in rows if r["story_instruction"]]
+        idea = llm.mock_story_idea() if args.mock else llm.generate_story_idea(previous)
+        next_id = max([_int(r["story_id"], 0) for r in rows] + [0]) + 1
+        row = {f: "" for f in fields}
+        row.update(story_id=str(next_id), story_instruction=idea, total_parts="3",
+                   current_part="0", status=PENDING)
+        rows.append(row)
+        log.info("Story queue was empty - AI created story %s: %s", next_id, idea)
+        if not dry_run:
+            save_stories(csv_path, rows, fields)
 
     sid = row["story_id"]
     log.info("Story %s [%s]%s", sid, row["status"] or PENDING, " (DRY RUN)" if dry_run else "")

@@ -436,3 +436,41 @@ def mock_story_script(story_instruction: str, total_parts: int) -> dict:
         "parts": parts,
     }
     return normalise_script(script, total_parts, story_instruction)
+
+
+# ---------------------------------------------------------------------------
+# New story ideas (used automatically when stories.csv runs out)
+# ---------------------------------------------------------------------------
+
+IDEA_PROMPT = """Invent ONE brand-new, original story idea for a short 3D animated animal video
+for young children. Cozy "animal family" style: e.g. a mother animal and her little one,
+siblings, best friends or grandparents; an everyday adventure (cooking, gardening, a picnic,
+a festival, fixing something, helping a neighbour), a small problem, kindness and a sweet
+happy ending with a gentle lesson. Cute animals only, no real people or brands.
+
+It must be clearly DIFFERENT from these earlier ideas (different animals and plot):
+{previous}
+
+Answer with JSON only: {{"idea": "2-3 sentences describing the characters (with names) and the plot"}}"""
+
+
+def generate_story_idea(previous: list[str]) -> str:
+    recent = "\n".join(f"- {p[:160]}" for p in previous[-25:]) or "- (none)"
+    prompt = IDEA_PROMPT.format(previous=recent)
+    last_error: Exception | None = None
+    for provider in _provider_chain():
+        for attempt in range(1, 3):
+            try:
+                data = _extract_json(PROVIDERS[provider](SYSTEM_PROMPT, prompt))
+                idea = " ".join(str(data.get("idea", "")).split())
+                if len(idea) > 40:
+                    return idea[:600]
+                last_error = PipelineError("idea too short")
+            except (PipelineError, requests.RequestException, json.JSONDecodeError, KeyError) as exc:
+                last_error = exc
+                time.sleep(3 * attempt)
+    raise PipelineError(f"Could not generate a new story idea: {last_error}")
+
+
+def mock_story_idea() -> str:
+    return "A little hedgehog named Hari helps his grandma bake a giant berry pie for the forest festival."

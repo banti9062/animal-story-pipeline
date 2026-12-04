@@ -2,9 +2,10 @@ name: Daily animal story video
 
 on:
   schedule:
-    # 17:10 UTC = 10:40 PM IST every day, so the ~15-20 min render
-    # finishes and the video is on YouTube around 11:00 PM IST
-    - cron: "10 17 * * *"
+    # 3 videos a day, 6 hours apart. Each run takes ~10-20 min, so videos
+    # go live around 11:00 AM, 5:00 PM and 11:00 PM IST.
+    # 05:10 / 11:10 / 17:10 UTC = 10:40 AM / 4:40 PM / 10:40 PM IST
+    - cron: "10 5,11,17 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
