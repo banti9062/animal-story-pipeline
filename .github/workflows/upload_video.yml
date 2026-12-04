@@ -1,0 +1,51 @@
+name: Upload a video file to YouTube
+
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: "Path of the video in this repo (e.g. shorts/ravi_part1.mp4)"
+        required: true
+        type: string
+      title:
+        description: "YouTube title (add #shorts for Shorts)"
+        required: true
+        type: string
+      description:
+        description: "YouTube description"
+        required: false
+        type: string
+        default: ""
+      tags:
+        description: "Comma-separated tags"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      YOUTUBE_PRIVACY: ${{ vars.YOUTUBE_PRIVACY || 'public' }}
+      YOUTUBE_MADE_FOR_KIDS: ${{ vars.YOUTUBE_MADE_FOR_KIDS || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Upload
+        env:
+          IN_PATH: ${{ inputs.path }}
+          IN_TITLE: ${{ inputs.title }}
+          IN_DESC: ${{ inputs.description }}
+          IN_TAGS: ${{ inputs.tags }}
+        run: python tools/upload_video.py "$IN_PATH" "$IN_TITLE" "$IN_DESC" "$IN_TAGS"
